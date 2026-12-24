@@ -151,3 +151,55 @@ func TestRawRejectEscapedStrings(t *testing.T) {
 		}
 	}
 }
+
+func TestRawRejectKeepsLinesThatSpellTheTextWithEscapes(t *testing.T) {
+	for _, tc := range []struct {
+		raw       string
+		predicate Predicate
+	}{
+		{`{"msg":"conexi\u00f3n perdida"}`, Eq("msg", "conexión perdida")},
+		{`{"msg":"conexi\u00f3n perdida"}`, Contains("msg", "CONEXIÓN")},
+		{`{"msg":"\u003cnil\u003e pointer"}`, Prefix("msg", "<nil>")},
+		{`{"path":"\/var\/log"}`, Suffix("path", "/log")},
+		{`{"a\/b":1}`, HasKey("a/b")},
+		{`{"msg":"\u003cnil\u003e"}`, And(HasKey("msg"), Eq("msg", "<nil>"))},
+		{`{"msg":"\u003cnil\u003e"}`, Or(Eq("msg", "other"), Eq("msg", "<nil>"))},
+		{`{"at":"2026-12-24T10:00:00+00:00"}`, Eq("at", "2026-12-24T10:00:00Z")},
+		{"{\"msg\":\"bad \xff byte\"}", Eq("msg", "bad \uFFFD byte")},
+	} {
+		d, err := parseDoc([]byte(tc.raw), 1)
+		if err != nil {
+			t.Fatalf("parseDoc(%s): %v", tc.raw, err)
+		}
+		if !tc.predicate.Match(d) {
+			t.Fatalf("the predicate should match %s", tc.raw)
+		}
+		if tc.predicate.rawReject([]byte(tc.raw)) {
+			t.Errorf("FALSE NEGATIVE: rawReject dropped %s", tc.raw)
+		}
+	}
+}
+
+func TestQueryFindsEscapedTextInBothModes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "escaped.jsonl")
+	lines := "{\"msg\":\"conexi\\u00f3n\"}\n{\"msg\":\"conexión\"}\n{\"msg\":\"other\"}\n"
+	if err := os.WriteFile(path, []byte(lines), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, threshold := range []int64{0, 1 << 30} {
+		collection, err := Open(path, WithEagerThreshold(threshold))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer collection.Close()
+		for _, filter := range []string{"msg=conexión", "msg~=conexión", "msg^=conexió", "msg$=xión"} {
+			result, err := collection.Query(filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Count() != 2 {
+				t.Errorf("threshold %d, %s: want 2 lines, got %d", threshold, filter, result.Count())
+			}
+		}
+	}
+}

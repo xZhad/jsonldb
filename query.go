@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"time"
+	"unicode/utf8"
 )
 
 // Predicate decides whether a Doc matches. It also carries an optional
@@ -19,8 +21,10 @@ func (p Predicate) Match(d Doc) bool { return p.match(d) }
 
 // rawReject reports whether the raw line definitely cannot match (never a
 // false positive). nil reject ⇒ false (unknown ⇒ must parse).
+// A line with a backslash can spell any text with JSON escapes, so it is
+// always parsed.
 func (p Predicate) rawReject(raw []byte) bool {
-	if p.reject == nil {
+	if p.reject == nil || bytes.IndexByte(raw, '\\') >= 0 {
 		return false
 	}
 	return p.reject(raw)
@@ -41,6 +45,9 @@ func rawContainsFold(raw []byte, needle string) bool {
 // text (i.e. JSON would not escape any of its characters). Only such strings
 // are safe to use as a raw-bytes pre-filter needle.
 func rawFilterable(s string) bool {
+	if strings.ContainsRune(s, utf8.RuneError) {
+		return false // the decoder writes U+FFFD in place of invalid bytes
+	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if c < 0x20 || c == '"' || c == '\\' {
@@ -64,6 +71,9 @@ func valueToken(v any) string {
 	case string:
 		if !rawFilterable(x) {
 			return "" // string needs JSON escaping; disable pre-filter
+		}
+		if _, err := time.Parse(time.RFC3339, x); err == nil {
+			return "" // equal times can be written with different offsets
 		}
 		return x // the string content appears within the quoted value
 	case json.Number:

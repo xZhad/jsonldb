@@ -45,3 +45,44 @@ func TestDSLErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDSLRefusesAnUnclosedQuote(t *testing.T) {
+	for _, input := range []string{`msg="`, `msg="open`, `msg=5"`, `"`, `msg="ends in a backslash\`, `a=1 msg="open`, `(msg="open)`} {
+		if _, err := parseDSL(input); err == nil {
+			t.Errorf("%s: want an error", input)
+		}
+	}
+}
+
+func TestParseDSLReadsOperatorsAfterAnEscapedQuote(t *testing.T) {
+	d, err := parseDoc([]byte(`{"msg":"say \"a>=b\" now","n":1}`), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []string{`msg="say \"a>=b\" now"`, `msg~="\"a>=b"`, `msg$="b\" now"`} {
+		predicate, err := parseDSL(input)
+		if err != nil {
+			t.Errorf("%s: %v", input, err)
+			continue
+		}
+		if !predicate.Match(d) {
+			t.Errorf("%s: want a match", input)
+		}
+	}
+}
+
+func FuzzParseDSL(f *testing.F) {
+	for _, seed := range []string{`a=1 b~="x y" |= !(c)`, `msg="open`, `msg="a\`, `a=~"(x|y)+"`, `"k"="v"`, `((`} {
+		f.Add(seed)
+	}
+	d, err := parseDoc([]byte(`{"a":1,"msg":"text"}`), 1)
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Fuzz(func(t *testing.T, input string) {
+		if predicate, err := parseDSL(input); err == nil {
+			predicate.Match(d)
+			predicate.rawReject(d.Raw())
+		}
+	})
+}

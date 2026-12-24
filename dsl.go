@@ -50,14 +50,10 @@ func lexDSL(s string) ([]token, error) {
 			for i < n {
 				ch := s[i]
 				if ch == '"' { // consume quoted segment incl. escapes
-					i++
-					for i < n && s[i] != '"' {
-						if s[i] == '\\' {
-							i++
-						}
-						i++
+					i = quoteEnd(s, i)
+					if i < 0 {
+						return nil, fmt.Errorf("unclosed quote in %q", s[start:])
 					}
-					i++
 					continue
 				}
 				if ch == ' ' || ch == '\t' || ch == '(' || ch == ')' {
@@ -212,14 +208,30 @@ func clauseToPredicate(clause string) (Predicate, error) {
 }
 
 func indexOpOutsideQuotes(s, op string) int {
-	inQuote := false
-	for i := 0; i+len(op) <= len(s); i++ {
+	for i := 0; i < len(s); {
 		if s[i] == '"' {
-			inQuote = !inQuote
+			if i = quoteEnd(s, i); i < 0 {
+				return -1
+			}
 			continue
 		}
-		if !inQuote && s[i:i+len(op)] == op {
+		if strings.HasPrefix(s[i:], op) {
 			return i
+		}
+		i++
+	}
+	return -1
+}
+
+// quoteEnd returns the index just past the quote that closes the one at start,
+// or -1 when it is never closed.
+func quoteEnd(s string, start int) int {
+	for i := start + 1; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '"':
+			return i + 1
 		}
 	}
 	return -1
